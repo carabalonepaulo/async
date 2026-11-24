@@ -1,6 +1,7 @@
 package async
 
 import "base:builtin"
+import "core:testing"
 import "core:time"
 
 import "storage"
@@ -129,5 +130,57 @@ decode_idx :: #force_inline proc(raw_idx: int) -> (decoded: int, ok: bool) {
 	ok = raw_idx > 0
 	decoded = raw_idx < 0 ? (-raw_idx) - 1 : raw_idx - 1
 	return
+}
+
+// Two branches of the same select becoming ready in the same turn must not
+// queue the coroutine twice. A stale wake would resume it with no winner and
+// make select return -1 without a timeout.
+@(test)
+test_select_two_ready_same_turn :: proc(t: ^testing.T) {
+	init()
+	defer deinit()
+
+	a, _ := create_chan(int)
+	defer chan_destroy(a)
+	b, _ := create_chan(int)
+	defer chan_destroy(b)
+	c, _ := create_chan(int)
+	defer chan_destroy(c)
+	ready, _ := create_chan(bool)
+	defer chan_destroy(ready)
+
+	State :: struct {
+		a, b, c: Chan(int),
+		ready:   Chan(bool),
+		t:       ^testing.T,
+	}
+	state := State{a, b, c, ready, t}
+
+	consumer := spawn(&state, proc(s: ^State) {
+		x, y, z: int
+
+		i1 := select({chan_branch(s.a, &x), chan_branch(s.b, &y)})
+		i2 := select({chan_branch(s.a, &x), chan_branch(s.b, &y)})
+		testing.expect(s.t, i1 != -1 && i2 != -1)
+
+		chan_send(s.ready, true)
+
+		i3 := select({chan_branch(s.c, &z)})
+		testing.expect_value(s.t, i3, 0)
+		testing.expect_value(s.t, z, 42)
+	})
+
+	producer := spawn(&state, proc(s: ^State) {
+		// Both sends run in the same turn, before the consumer resumes.
+		chan_send(s.a, 10)
+		chan_send(s.b, 20)
+
+		_, _ = chan_recv(s.ready)
+		chan_send(s.c, 42)
+	})
+
+	block(spawn([]Handle{consumer, producer}, proc(handles: []Handle) {
+		join_many(handles)
+	}))
 }
 

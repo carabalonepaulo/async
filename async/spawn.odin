@@ -16,6 +16,7 @@ spawn_without_data :: proc(fn: proc()) -> Handle {
 	}
 	desc := create_desc(raw_fn, ud)
 	coro.check(coro.create(&ud.co, &desc))
+	ud.queued = true
 	queue.enqueue(&scheduler.ready, ud.id)
 	return Handle(ud.id)
 }
@@ -132,6 +133,7 @@ create_and_start :: proc(args: $A, fn: rawptr, raw_fn: proc "c" (co: ^coro.Coro)
 	desc := create_desc(raw_fn, ud)
 	coro.check(coro.create(&ud.co, &desc))
 
+	ud.queued = true
 	queue.enqueue(&scheduler.ready, ud.id)
 	return Handle(ud.id)
 }

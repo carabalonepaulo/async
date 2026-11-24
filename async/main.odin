@@ -69,6 +69,7 @@ Internal_State :: struct {
 	hooks:  [Hook]Closure,
 	winner: Maybe(int),
 	args:   u64,
+	queued: bool,
 }
 
 Handle :: distinct u64
@@ -163,6 +164,7 @@ poll :: proc() {
 		res := try_get_resource(handle) or_continue
 
 		ud := transmute(^Internal_State)(res.ud[0])
+		ud.queued = false
 		coro.check(coro.resume(ud.co))
 
 		if coro.status(ud.co) == .Dead {
@@ -242,6 +244,10 @@ reschedule :: #force_inline proc() {
 wake :: proc(self: Handle) {
 	ud, ok := get_internal_state(self)
 	assert(ok, "invalid task id")
+	// Two branches of the same select can become ready in the same turn. The
+	// coroutine must be resumed once; the last winner is kept by wake_case.
+	if ud.queued do return
+	ud.queued = true
 	queue.enqueue(&scheduler.ready, u64(self))
 }
 
@@ -283,6 +289,7 @@ create_ud :: proc(fn: rawptr, args: u64 = 0) -> ^Internal_State {
 	ud.fn = fn
 	ud.id = storage.get_id(&entry)
 	ud.args = args
+	ud.queued = false
 
 	res := Resource{}
 	res.id = auto_cast Internal_Resource.Coroutine
