@@ -14,42 +14,42 @@ package coro
 // `naked_switch` must take no parameters: LLVM forbids using arguments of a
 // naked function. The pointers arrive in %rcx/%rdx through `call_naked_switch`.
 
-Ctx :: struct {
-	rsp:     uintptr, // 0
-	rbx:     uintptr, // 8
-	rbp:     uintptr, // 16
-	r12:     uintptr, // 24
-	r13:     uintptr, // 32   also carries `co` into wrap_main
-	r14:     uintptr, // 40
-	r15:     uintptr, // 48
-	rdi:     uintptr, // 56
-	rsi:     uintptr, // 64
-	xmm6:    [2]u64, // 72
-	xmm7:    [2]u64, // 88
-	xmm8:    [2]u64, // 104
-	xmm9:    [2]u64, // 120
-	xmm10:   [2]u64, // 136
-	xmm11:   [2]u64, // 152
-	xmm12:   [2]u64, // 168
-	xmm13:   [2]u64, // 184
-	xmm14:   [2]u64, // 200
-	xmm15:   [2]u64, // 216
-	dealloc: uintptr, // 232  TEB.DeallocationStack (gs:0x1478)
-	limit:   uintptr, // 240  NtTib.StackLimit (gs:0x10)
-	base:    uintptr, // 248  NtTib.StackBase (gs:0x08)
+Ctx :: struct #align(16) {
+	fpu:     [512]u8, // 0   FXSAVE area: x87, MXCSR, xmm0..15
+	rsp:     uintptr, // 512
+	rbx:     uintptr, // 520
+	rbp:     uintptr, // 528
+	r12:     uintptr, // 536
+	r13:     uintptr, // 544   also carries `co` into wrap_main
+	r14:     uintptr, // 552
+	r15:     uintptr, // 560
+	rdi:     uintptr, // 568
+	rsi:     uintptr, // 576
+	dealloc: uintptr, // 584   TEB.DeallocationStack (gs:0x1478)
+	limit:   uintptr, // 592   NtTib.StackLimit (gs:0x10)
+	base:    uintptr, // 600   NtTib.StackBase (gs:0x08)
 }
 
-#assert(size_of(Ctx) == 256)
-#assert(offset_of(Ctx, rsp) == 0)
-#assert(offset_of(Ctx, r13) == 32)
-#assert(offset_of(Ctx, rdi) == 56)
-#assert(offset_of(Ctx, xmm6) == 72)
-#assert(offset_of(Ctx, dealloc) == 232)
-#assert(offset_of(Ctx, base) == 248)
+#assert(size_of(Ctx) == 608)
+#assert(offset_of(Ctx, fpu) == 0)
+#assert(offset_of(Ctx, rsp) == 512)
+#assert(offset_of(Ctx, r13) == 544)
+#assert(offset_of(Ctx, rdi) == 568)
+#assert(offset_of(Ctx, dealloc) == 584)
+#assert(offset_of(Ctx, base) == 600)
 
 // TEB.DeallocationStack on Windows x64 (Windows 10/11). Undocumented; if this
 // ever needs to support another Windows generation, make it detectable.
 TEB_DEALLOCATION_STACK :: 0x1478
+
+// fxsave/fxrstor need a 16-byte aligned 512-byte area. Ctx is 16-aligned and
+// `fpu` is at offset 0.
+fxsave_state :: asm(p: rawptr) [
+	#volatile,
+	#clobber memory,
+] {
+	fxsave [p]
+}
 
 switch_body :: asm() -> ! [
 	#volatile,
@@ -64,73 +64,46 @@ switch_body :: asm() -> ! [
 	#preserve %r15,
 	#preserve %rdi,
 	#preserve %rsi,
-	#preserve %xmm6,
-	#preserve %xmm7,
-	#preserve %xmm8,
-	#preserve %xmm9,
-	#preserve %xmm10,
-	#preserve %xmm11,
-	#preserve %xmm12,
-	#preserve %xmm13,
-	#preserve %xmm14,
-	#preserve %xmm15,
 ] {
-	mov [%rcx + 0], %rsp
-	mov [%rcx + 8], %rbx
-	mov [%rcx + 16], %rbp
-	mov [%rcx + 24], %r12
-	mov [%rcx + 32], %r13
-	mov [%rcx + 40], %r14
-	mov [%rcx + 48], %r15
-	mov [%rcx + 56], %rdi
-	mov [%rcx + 64], %rsi
-	movups [%rcx + 72], %xmm6
-	movups [%rcx + 88], %xmm7
-	movups [%rcx + 104], %xmm8
-	movups [%rcx + 120], %xmm9
-	movups [%rcx + 136], %xmm10
-	movups [%rcx + 152], %xmm11
-	movups [%rcx + 168], %xmm12
-	movups [%rcx + 184], %xmm13
-	movups [%rcx + 200], %xmm14
-	movups [%rcx + 216], %xmm15
+	fxsave [%rcx]
+
+	mov [%rcx + 512], %rsp
+	mov [%rcx + 520], %rbx
+	mov [%rcx + 528], %rbp
+	mov [%rcx + 536], %r12
+	mov [%rcx + 544], %r13
+	mov [%rcx + 552], %r14
+	mov [%rcx + 560], %r15
+	mov [%rcx + 568], %rdi
+	mov [%rcx + 576], %rsi
 
 	mov %r10, [%gs:0x30]
 	mov %r11, [%r10 + 0x1478]
-	mov [%rcx + 232], %r11
+	mov [%rcx + 584], %r11
 	mov %r11, [%r10 + 0x10]
-	mov [%rcx + 240], %r11
+	mov [%rcx + 592], %r11
 	mov %r11, [%r10 + 0x08]
-	mov [%rcx + 248], %r11
+	mov [%rcx + 600], %r11
 
-	mov %r11, [%rdx + 248]
+	mov %r11, [%rdx + 600]
 	mov [%r10 + 0x08], %r11
-	mov %r11, [%rdx + 240]
+	mov %r11, [%rdx + 592]
 	mov [%r10 + 0x10], %r11
-	mov %r11, [%rdx + 232]
+	mov %r11, [%rdx + 584]
 	mov [%r10 + 0x1478], %r11
 
-	movups %xmm6, [%rdx + 72]
-	movups %xmm7, [%rdx + 88]
-	movups %xmm8, [%rdx + 104]
-	movups %xmm9, [%rdx + 120]
-	movups %xmm10, [%rdx + 136]
-	movups %xmm11, [%rdx + 152]
-	movups %xmm12, [%rdx + 168]
-	movups %xmm13, [%rdx + 184]
-	movups %xmm14, [%rdx + 200]
-	movups %xmm15, [%rdx + 216]
+	fxrstor [%rdx]
 
-	mov %r15, [%rdx + 48]
-	mov %r14, [%rdx + 40]
-	mov %r13, [%rdx + 32]
-	mov %r12, [%rdx + 24]
-	mov %rbp, [%rdx + 16]
-	mov %rbx, [%rdx + 8]
-	mov %rdi, [%rdx + 56]
-	mov %rsi, [%rdx + 64]
-	mov %rcx, [%rdx + 32]
-	mov %rsp, [%rdx + 0]
+	mov %r15, [%rdx + 560]
+	mov %r14, [%rdx + 552]
+	mov %r13, [%rdx + 544]
+	mov %r12, [%rdx + 536]
+	mov %rbp, [%rdx + 528]
+	mov %rbx, [%rdx + 520]
+	mov %rdi, [%rdx + 568]
+	mov %rsi, [%rdx + 576]
+	mov %rcx, [%rdx + 544]
+	mov %rsp, [%rdx + 512]
 	ret
 }
 

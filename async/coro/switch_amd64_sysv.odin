@@ -7,21 +7,32 @@ package coro
 // (Mike Pall).
 //
 // Only rsp and the callee-saved GPRs need to be saved; all xmm registers are
-// caller-saved on SysV. The same `ret` trick as the Windows backend is used.
+// caller-saved on SysV. fxsave/fxrstor also preserves MXCSR and the x87
+// control word, which are callee-saved on both Windows and SysV.
+// The same `ret` trick as the Windows backend is used.
 
-Ctx :: struct {
-	rsp: uintptr, // 0
-	rbx: uintptr, // 8
-	rbp: uintptr, // 16
-	r12: uintptr, // 24
-	r13: uintptr, // 32   also carries `co` into wrap_main
-	r14: uintptr, // 40
-	r15: uintptr, // 48
+Ctx :: struct #align(16) {
+	fpu: [512]u8, // 0   FXSAVE area: x87, MXCSR, xmm0..15
+	rsp: uintptr, // 512
+	rbx: uintptr, // 520
+	rbp: uintptr, // 528
+	r12: uintptr, // 536
+	r13: uintptr, // 544   also carries `co` into wrap_main
+	r14: uintptr, // 552
+	r15: uintptr, // 560
 }
 
-#assert(size_of(Ctx) == 56)
-#assert(offset_of(Ctx, rsp) == 0)
-#assert(offset_of(Ctx, r13) == 32)
+#assert(size_of(Ctx) == 576)
+#assert(offset_of(Ctx, fpu) == 0)
+#assert(offset_of(Ctx, rsp) == 512)
+#assert(offset_of(Ctx, r13) == 544)
+
+fxsave_state :: asm(p: rawptr) [
+	#volatile,
+	#clobber memory,
+] {
+	fxsave [p]
+}
 
 switch_body :: asm() -> ! [
 	#volatile,
@@ -35,22 +46,26 @@ switch_body :: asm() -> ! [
 	#preserve %r14,
 	#preserve %r15,
 ] {
-	mov [%rdi + 0], %rsp
-	mov [%rdi + 8], %rbx
-	mov [%rdi + 16], %rbp
-	mov [%rdi + 24], %r12
-	mov [%rdi + 32], %r13
-	mov [%rdi + 40], %r14
-	mov [%rdi + 48], %r15
+	fxsave [%rdi]
 
-	mov %r15, [%rsi + 48]
-	mov %r14, [%rsi + 40]
-	mov %r13, [%rsi + 32]
-	mov %r12, [%rsi + 24]
-	mov %rbp, [%rsi + 16]
-	mov %rbx, [%rsi + 8]
-	mov %rdi, [%rsi + 32]
-	mov %rsp, [%rsi + 0]
+	mov [%rdi + 512], %rsp
+	mov [%rdi + 520], %rbx
+	mov [%rdi + 528], %rbp
+	mov [%rdi + 536], %r12
+	mov [%rdi + 544], %r13
+	mov [%rdi + 552], %r14
+	mov [%rdi + 560], %r15
+
+	fxrstor [%rsi]
+
+	mov %r15, [%rsi + 560]
+	mov %r14, [%rsi + 552]
+	mov %r13, [%rsi + 544]
+	mov %r12, [%rsi + 536]
+	mov %rbp, [%rsi + 528]
+	mov %rbx, [%rsi + 520]
+	mov %rdi, [%rsi + 544]
+	mov %rsp, [%rsi + 512]
 	ret
 }
 

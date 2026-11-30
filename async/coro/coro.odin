@@ -236,6 +236,9 @@ coro_from_stack :: proc(stack: Stack, entry: proc(co: ^Coro), user_data: rawptr)
 @(private)
 header_init :: proc(co: ^Coro, stack: Stack, entry: proc(co: ^Coro), user_data: rawptr) {
 	co.ctx = {}
+	// Capture the creator's x87/SSE control state (including MXCSR and the
+	// x87 control word). fxrstor will install it when this coroutine starts.
+	fxsave_state(&co.ctx.fpu)
 
 	frame := uintptr(co) - 16
 	(^uintptr)(frame)^ = transmute(uintptr)wrap_main
