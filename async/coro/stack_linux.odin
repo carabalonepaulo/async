@@ -12,14 +12,13 @@ Stack :: struct {
 	reserve:       uintptr,
 	initial_limit: uintptr, // first usable page (above the guard)
 	commit:        uintptr, // ignored on Linux; kept for API symmetry
-	guard:         bool,
 }
 
 align_up_page :: proc(n: uintptr) -> uintptr {
 	return (n + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)
 }
 
-stack_create :: proc(reserve, commit: uintptr, guard: bool) -> (Stack, Error) {
+stack_create :: proc(reserve, commit: uintptr) -> (Stack, Error) {
 	if reserve == 0 || commit == 0 {
 		return {}, .Invalid_Argument
 	}
@@ -29,7 +28,7 @@ stack_create :: proc(reserve, commit: uintptr, guard: bool) -> (Stack, Error) {
 	if commit > reserve {
 		return {}, .Invalid_Argument
 	}
-	if guard && reserve < 2 * PAGE_SIZE {
+	if reserve < 2 * PAGE_SIZE {
 		return {}, .Invalid_Argument
 	}
 
@@ -40,13 +39,10 @@ stack_create :: proc(reserve, commit: uintptr, guard: bool) -> (Stack, Error) {
 
 	base := uintptr(addr)
 	top := base + reserve
-	initial_limit := base
-	if guard {
-		initial_limit = base + PAGE_SIZE
-		if errno := linux.mprotect(rawptr(base), uint(PAGE_SIZE), {}); errno != .NONE {
-			_ = linux.munmap(rawptr(base), uint(reserve))
-			return {}, .Out_Of_Memory
-		}
+	initial_limit := base + PAGE_SIZE
+	if errno := linux.mprotect(rawptr(base), uint(PAGE_SIZE), {}); errno != .NONE {
+		_ = linux.munmap(rawptr(base), uint(reserve))
+		return {}, .Out_Of_Memory
 	}
 
 	return Stack {
@@ -55,7 +51,6 @@ stack_create :: proc(reserve, commit: uintptr, guard: bool) -> (Stack, Error) {
 		reserve       = reserve,
 		initial_limit = initial_limit,
 		commit        = commit,
-		guard         = guard,
 	}, .None
 }
 

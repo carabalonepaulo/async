@@ -12,24 +12,20 @@ Stack :: struct {
 	reserve:       uintptr,
 	initial_limit: uintptr, // lowest committed non-guard page
 	commit:        uintptr, // bytes initially committed
-	guard:         bool,
 }
 
 align_up_page :: proc(n: uintptr) -> uintptr {
 	return (n + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)
 }
 
-stack_create :: proc(reserve, commit: uintptr, guard: bool) -> (Stack, Error) {
+stack_create :: proc(reserve, commit: uintptr) -> (Stack, Error) {
 	if reserve == 0 || commit == 0 {
 		return {}, .Invalid_Argument
 	}
 
 	reserve := align_up_page(reserve)
 	commit := align_up_page(commit)
-	if commit > reserve {
-		return {}, .Invalid_Argument
-	}
-	if guard && commit + PAGE_SIZE > reserve {
+	if commit + PAGE_SIZE > reserve {
 		return {}, .Invalid_Argument
 	}
 
@@ -46,12 +42,10 @@ stack_create :: proc(reserve, commit: uintptr, guard: bool) -> (Stack, Error) {
 		return {}, .Out_Of_Memory
 	}
 
-	if guard {
-		guard_page := initial_limit - PAGE_SIZE
-		if windows.VirtualAlloc(rawptr(guard_page), uint(PAGE_SIZE), windows.MEM_COMMIT, windows.PAGE_READWRITE | windows.PAGE_GUARD) == nil {
-			_ = windows.VirtualFree(rawptr(base), 0, windows.MEM_RELEASE)
-			return {}, .Out_Of_Memory
-		}
+	guard_page := initial_limit - PAGE_SIZE
+	if windows.VirtualAlloc(rawptr(guard_page), uint(PAGE_SIZE), windows.MEM_COMMIT, windows.PAGE_READWRITE | windows.PAGE_GUARD) == nil {
+		_ = windows.VirtualFree(rawptr(base), 0, windows.MEM_RELEASE)
+		return {}, .Out_Of_Memory
 	}
 
 	return Stack {
@@ -60,7 +54,6 @@ stack_create :: proc(reserve, commit: uintptr, guard: bool) -> (Stack, Error) {
 		reserve       = reserve,
 		initial_limit = initial_limit,
 		commit        = commit,
-		guard         = guard,
 	}, .None
 }
 
@@ -87,11 +80,9 @@ stack_reset :: proc(co: ^Coro) -> Error {
 				return .Out_Of_Memory
 			}
 		}
-		if stack.guard {
-			guard_page := stack.initial_limit - PAGE_SIZE
-			if windows.VirtualAlloc(rawptr(guard_page), uint(PAGE_SIZE), windows.MEM_COMMIT, windows.PAGE_READWRITE | windows.PAGE_GUARD) == nil {
-				return .Out_Of_Memory
-			}
+		guard_page := stack.initial_limit - PAGE_SIZE
+		if windows.VirtualAlloc(rawptr(guard_page), uint(PAGE_SIZE), windows.MEM_COMMIT, windows.PAGE_READWRITE | windows.PAGE_GUARD) == nil {
+			return .Out_Of_Memory
 		}
 	}
 

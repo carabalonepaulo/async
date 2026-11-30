@@ -48,7 +48,6 @@ Error :: enum u8 {
 Options :: struct {
 	stack_reserve: uint,
 	stack_commit:  uint,
-	no_guard:      bool, // explicit opt-out; guard is on by default
 	user_data:     rawptr,
 }
 
@@ -86,7 +85,7 @@ create :: proc(entry: proc(co: ^Coro), opts: Options = {}) -> (^Coro, Error) {
 		opts.stack_commit = CORO_DEFAULT_STACK_COMMIT
 	}
 
-	stack, err := stack_create(uintptr(opts.stack_reserve), uintptr(opts.stack_commit), !opts.no_guard)
+	stack, err := stack_create(uintptr(opts.stack_reserve), uintptr(opts.stack_commit))
 	if err != .None {
 		return nil, err
 	}

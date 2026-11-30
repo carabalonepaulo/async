@@ -23,7 +23,6 @@ Pool :: struct {
 Pool_Options :: struct {
 	stack_reserve: uint,
 	stack_commit:  uint,
-	no_guard:      bool,
 	max_idle:      int, // 0 = default; < 0 = no caching
 }
 
@@ -71,7 +70,6 @@ pool_acquire :: proc(pool: ^Pool, entry: proc(co: ^Coro), user_data: rawptr = ni
 	opts := Options {
 		stack_reserve = pool.opts.stack_reserve,
 		stack_commit  = pool.opts.stack_commit,
-		no_guard      = pool.opts.no_guard,
 		user_data     = user_data,
 	}
 
