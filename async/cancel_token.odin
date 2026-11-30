@@ -2,7 +2,6 @@ package async
 
 import "core:testing"
 import "core:time"
-import "coro"
 import "storage"
 
 @(private = "file")
@@ -24,7 +23,7 @@ create_cancel_token :: proc() -> Cancel_Token {
 		},
 	}
 	inner := load_inline(&res.ud, Inner_Cancel_Token)
-	init_waiters(&inner.waiters)
+	init_waiters(&inner.waiters, scheduler.allocator)
 
 	sched := get_scheduler()
 	id := storage.add(&sched.resources, res)
@@ -162,18 +161,12 @@ test_select :: proc(t: ^testing.T) {
 		idx := select({branch(state.cancel)})
 		testing.expect(state.t, idx == 0)
 
-		inner := get_current_internal_state()
-		testing.expect(state.t, coro.get_bytes_stored(inner.co) == 0)
-
 		done(state.wg)
 	})
 
 	state.b = spawn(&state, proc(state: ^State) {
 		idx := select({branch(state.cancel)})
 		testing.expect(state.t, idx == 0)
-
-		inner := get_current_internal_state()
-		testing.expect(state.t, coro.get_bytes_stored(inner.co) == 0)
 
 		done(state.wg)
 	})

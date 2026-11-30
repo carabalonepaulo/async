@@ -3,6 +3,7 @@ package async_time_wheel
 // https://docs.rs/timing-wheel/0.1.4/timing_wheel/
 
 import "core:container/priority_queue"
+import "core:mem"
 import "core:time"
 
 Task :: u64
@@ -16,17 +17,25 @@ Time_Wheel :: struct {
 	pq:            priority_queue.Priority_Queue(Slot),
 	timers:        map[Slot][dynamic]Task,
 	counter:       int,
+	allocator:     mem.Allocator,
 }
 
-init :: proc(self: ^Time_Wheel, tick_interval: time.Duration) {
+init :: proc(self: ^Time_Wheel, tick_interval: time.Duration, allocator := context.allocator) {
 	self.start_time = time.tick_now()
 	self.tick_interval = u64(time.duration_microseconds(tick_interval))
 	self.current_ticks = 0
 	self.counter = 0
-	self.timers = make(map[Slot][dynamic]Task)
+	self.allocator = allocator
+	self.timers = make(map[Slot][dynamic]Task, allocator)
 
 	less_proc := proc(a, b: Slot) -> bool {return a < b}
-	priority_queue.init(&self.pq, less_proc, priority_queue.default_swap_proc(Slot))
+	priority_queue.init(
+		&self.pq,
+		less_proc,
+		priority_queue.default_swap_proc(Slot),
+		priority_queue.DEFAULT_CAPACITY,
+		allocator,
+	)
 }
 
 deinit :: proc(self: ^Time_Wheel) {
@@ -54,7 +63,7 @@ after :: proc(self: ^Time_Wheel, duration: time.Duration, task: Task) -> (u64, b
 	if target_ticks in self.timers {
 		append(&self.timers[target_ticks], task)
 	} else {
-		tasks := make([dynamic]Task)
+		tasks := make([dynamic]Task, self.allocator)
 		append(&tasks, task)
 		self.timers[target_ticks] = tasks
 		priority_queue.push(&self.pq, target_ticks)

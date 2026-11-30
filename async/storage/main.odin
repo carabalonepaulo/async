@@ -23,13 +23,13 @@ Storage :: struct($T: typeid) {
 	count: uint,
 }
 
-init :: proc(self: ^Storage($T), capacity := 0) -> (err: mem.Allocator_Error) {
+init :: proc(self: ^Storage($T), capacity := 0, allocator := context.allocator) -> (err: mem.Allocator_Error) {
 	defer if err != nil do self^ = {}
 
-	self.slots = make([dynamic]Slot(T), 0, capacity) or_return
+	self.slots = make([dynamic]Slot(T), 0, capacity, allocator) or_return
 	defer if err != nil do delete(self.slots)
 
-	self.free = make([dynamic]u32, 0, capacity) or_return
+	self.free = make([dynamic]u32, 0, capacity, allocator) or_return
 	defer if err != nil do delete(self.free)
 
 	return .None

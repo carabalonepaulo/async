@@ -26,9 +26,9 @@ create_broadcaster :: proc($T: typeid, cap: int, drop: proc(value: ^T) = nil) ->
 		id = auto_cast Internal_Resource.Broadcaster,
 	}
 	sender := load_inline(&res.ud, Inner(T))
-	sender.items = make([]T, cap)
+	sender.items = make([]T, cap, scheduler.allocator)
 	sender.drop = drop
-	il.init(&sender.receivers)
+	il.init(&sender.receivers, scheduler.allocator)
 
 	id := add_resource(res)
 	return Broadcaster(T){id = id}

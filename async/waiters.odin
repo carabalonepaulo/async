@@ -17,8 +17,8 @@ Waiters :: struct {
 }
 
 @(private)
-init_waiters :: proc(self: ^Waiters) {
-	il.init(&self.list)
+init_waiters :: proc(self: ^Waiters, allocator := context.allocator) {
+	il.init(&self.list, allocator)
 }
 
 @(private)

@@ -2,7 +2,6 @@ package async
 
 import "base:builtin"
 import "base:runtime"
-import "core:c"
 import "core:container/queue"
 import "core:fmt"
 import "core:mem"
@@ -11,7 +10,6 @@ import "core:time"
 import "coro"
 import "storage"
 import tw "time_wheel"
-import "vmem"
 
 INITIAL_CAPACITY :: #config(ASYNC_INITIAL_CAPACITY, 64)
 
@@ -62,7 +60,6 @@ Task :: struct {
 
 @(private)
 Internal_State :: struct {
-	ctx:    runtime.Context,
 	co:     ^coro.Coro,
 	fn:     rawptr,
 	id:     u64,
@@ -83,31 +80,41 @@ Scheduler :: struct {
 	time_wheel:        tw.Time_Wheel,
 	finished:          [dynamic]tw.Task,
 	allocator:         mem.Allocator,
+	pool:              coro.Pool,
 }
 
 @(private, thread_local)
 scheduler: Scheduler
 
+// Scheduler-owned allocations (storage, queues, time wheel, primitives) use
+// `scheduler.allocator` explicitly. Coroutines inherit the creator's Odin
+// context; the scheduler must never overwrite `context.allocator` for them.
 scheduler_init :: proc(allocator := context.allocator) -> (err: mem.Allocator_Error) {
 	defer if err != .None do scheduler = {}
 
-	storage.init(&scheduler.resources, INITIAL_CAPACITY) or_return
+	scheduler.allocator = allocator
+
+	storage.init(&scheduler.resources, INITIAL_CAPACITY, allocator) or_return
 	defer if err != .None do storage.deinit(&scheduler.resources)
 
-	storage.init(&scheduler.refs, INITIAL_CAPACITY) or_return
+	storage.init(&scheduler.refs, INITIAL_CAPACITY, allocator) or_return
 	defer if err != .None do storage.deinit(&scheduler.refs)
 
-	queue.init(&scheduler.scheduled) or_return
+	queue.init(&scheduler.scheduled, queue.DEFAULT_CAPACITY, allocator) or_return
 	defer if err != .None do queue.destroy(&scheduler.scheduled)
 
-	queue.init(&scheduler.ready) or_return
+	queue.init(&scheduler.ready, queue.DEFAULT_CAPACITY, allocator) or_return
 	defer if err != .None do queue.destroy(&scheduler.ready)
 
-	tw.init(&scheduler.time_wheel, 1 * time.Millisecond)
-	scheduler.finished = make([dynamic]tw.Task) or_return
+	tw.init(&scheduler.time_wheel, 1 * time.Millisecond, allocator)
+	scheduler.finished = make([dynamic]tw.Task, allocator) or_return
 	defer if err != .None do delete(scheduler.finished)
 
-	scheduler.allocator = allocator
+	assert(coro.pool_init(&scheduler.pool, coro.Pool_Options{
+		stack_reserve = uint(DEFAULT_STACK_SIZE),
+		stack_commit  = uint(coro.PAGE_SIZE),
+	}) == .None, "failed to initialize coroutine pool")
+	defer if err != .None do _ = coro.pool_deinit(&scheduler.pool)
 
 	return .None
 }
@@ -124,6 +131,7 @@ scheduler_deinit :: proc() {
 		return true
 	})
 	assert(storage.count(&scheduler.resources) == 0, "scheduler has active resources")
+	assert(coro.pool_deinit(&scheduler.pool) == .None, "coroutine pool has active coroutines")
 
 	queue.destroy(&scheduler.scheduled)
 	queue.destroy(&scheduler.ready)
@@ -165,11 +173,11 @@ poll :: proc() {
 
 		ud := transmute(^Internal_State)(res.ud[0])
 		ud.queued = false
-		coro.check(coro.resume(ud.co))
+		coro_check(coro.resume(ud.co))
 
 		if coro.status(ud.co) == .Dead {
 			try_remove_resource(handle)
-			coro.check(coro.destroy(ud.co))
+			coro_check(coro.pool_release(&scheduler.pool, ud.co))
 			free(ud, scheduler.allocator)
 			scheduler.active_coroutines -= 1
 		}
@@ -252,7 +260,14 @@ wake :: proc(self: Handle) {
 }
 
 yield :: #force_inline proc() {
-	coro.check(coro.yield(coro.running()))
+	coro_check(coro.yield())
+}
+
+@(private)
+coro_check :: proc(err: coro.Error, loc := #caller_location) {
+	if err != .None {
+		panic(fmt.tprintf("coro error: %v at %v", err, loc))
+	}
 }
 
 @(private)
@@ -281,11 +296,9 @@ get_pending :: #force_inline proc() -> uint {
 
 @(private)
 create_ud :: proc(fn: rawptr, args: u64 = 0) -> ^Internal_State {
-	context.allocator = scheduler.allocator
 	entry := storage.entry(&scheduler.resources)
 
-	ud := new(Internal_State)
-	ud.ctx = context
+	ud := new(Internal_State, scheduler.allocator)
 	ud.fn = fn
 	ud.id = storage.get_id(&entry)
 	ud.args = args
@@ -298,34 +311,6 @@ create_ud :: proc(fn: rawptr, args: u64 = 0) -> ^Internal_State {
 
 	scheduler.active_coroutines += 1
 	return ud
-}
-
-@(private)
-create_desc :: proc(raw_fn: proc "c" (co: ^coro.Coro), ud: ^Internal_State) -> (desc: coro.Desc) {
-	desc = coro.desc_init(raw_fn, DEFAULT_STACK_SIZE)
-	desc.user_data = ud
-	desc.storage_size = 0
-	desc.allocator_data = ud
-	desc.alloc_cb = proc "c" (size: c.size_t, allocator_data: rawptr) -> rawptr {
-		context = runtime.default_context()
-		when ODIN_DEBUG && ODIN_OS == .Windows {
-			ptr, _ := mem.alloc(int(size), allocator = runtime.default_allocator())
-			return ptr
-		} else {
-			ud := (^Internal_State)(allocator_data)
-			buf, _ := vmem.reserve(uint(size))
-			return raw_data(buf)
-		}
-	}
-	desc.dealloc_cb = proc "c" (ptr: rawptr, size: c.size_t, allocator_data: rawptr) {
-		context = runtime.default_context()
-		when ODIN_DEBUG && ODIN_OS == .Windows {
-			mem.free_with_size(ptr, int(size), allocator = runtime.default_allocator())
-		} else {
-			vmem.release((cast([^]u8)(ptr))[:size])
-		}
-	}
-	return
 }
 
 handle_into_rawptr :: #force_inline proc(handle: Handle) -> rawptr {

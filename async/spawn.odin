@@ -1,6 +1,5 @@
 package async
 
-import "base:runtime"
 import "core:container/queue"
 import "core:fmt"
 
@@ -8,23 +7,22 @@ import "coro"
 
 spawn_without_data :: proc(fn: proc()) -> Handle {
 	ud := create_ud(rawptr(fn))
-	raw_fn := proc "c" (co: ^coro.Coro) {
+	raw_fn := proc(co: ^coro.Coro) {
 		ud := (^Internal_State)(coro.get_user_data(co))
-		context = ud.ctx
 		((proc())(ud.fn))()
 		call_hook(ud, .Exit)
 	}
-	desc := create_desc(raw_fn, ud)
-	coro.check(coro.create(&ud.co, &desc))
+	co, err := acquire_coro(raw_fn, ud)
+	coro_check(err)
+	ud.co = co
 	ud.queued = true
 	queue.enqueue(&scheduler.ready, ud.id)
 	return Handle(ud.id)
 }
 
 spawn_with_poly :: proc(a: $A, fn: proc(a: A)) -> Handle {
-	raw_fn := proc "c" (co: ^coro.Coro) {
+	raw_fn := proc(co: ^coro.Coro) {
 		ud := (^Internal_State)(coro.get_user_data(co))
-		context = ud.ctx
 
 		os := transmute(One_Shot(A))(ud.args)
 		a := recv(os)
@@ -41,9 +39,8 @@ spawn_with_poly2 :: proc(a: $A, b: $B, fn: proc(a: A, b: B)) -> Handle {
 		b: B,
 	}
 
-	raw_fn := proc "c" (co: ^coro.Coro) {
+	raw_fn := proc(co: ^coro.Coro) {
 		ud := (^Internal_State)(coro.get_user_data(co))
-		context = ud.ctx
 
 		os := transmute(One_Shot(Args))(ud.args)
 		args := recv(os)
@@ -61,9 +58,8 @@ spawn_with_poly3 :: proc(a: $A, b: $B, c: $C, fn: proc(a: A, b: B, c: C)) -> Han
 		c: C,
 	}
 
-	raw_fn := proc "c" (co: ^coro.Coro) {
+	raw_fn := proc(co: ^coro.Coro) {
 		ud := (^Internal_State)(coro.get_user_data(co))
-		context = ud.ctx
 
 		os := transmute(One_Shot(Args))(ud.args)
 		args := recv(os)
@@ -82,9 +78,8 @@ spawn_with_poly4 :: proc(a: $A, b: $B, c: $C, d: $D, fn: proc(a: A, b: B, c: C, 
 		d: D,
 	}
 
-	raw_fn := proc "c" (co: ^coro.Coro) {
+	raw_fn := proc(co: ^coro.Coro) {
 		ud := (^Internal_State)(coro.get_user_data(co))
-		context = ud.ctx
 
 		os := transmute(One_Shot(Args))(ud.args)
 		args := recv(os)
@@ -111,9 +106,8 @@ spawn_with_poly5 :: proc(
 		e: E,
 	}
 
-	raw_fn := proc "c" (co: ^coro.Coro) {
+	raw_fn := proc(co: ^coro.Coro) {
 		ud := (^Internal_State)(coro.get_user_data(co))
-		context = ud.ctx
 
 		os := transmute(One_Shot(Args))(ud.args)
 		args := recv(os)
@@ -125,13 +119,19 @@ spawn_with_poly5 :: proc(
 }
 
 @(private = "file")
-create_and_start :: proc(args: $A, fn: rawptr, raw_fn: proc "c" (co: ^coro.Coro)) -> Handle {
+acquire_coro :: proc(entry: proc(co: ^coro.Coro), user_data: rawptr) -> (^coro.Coro, coro.Error) {
+	return coro.pool_acquire(&scheduler.pool, entry, user_data)
+}
+
+@(private = "file")
+create_and_start :: proc(args: $A, fn: rawptr, raw_fn: proc(co: ^coro.Coro)) -> Handle {
 	os := create_one_shot(A)
 	send(os, args)
 
 	ud := create_ud(fn, transmute(u64)(os))
-	desc := create_desc(raw_fn, ud)
-	coro.check(coro.create(&ud.co, &desc))
+	co, err := acquire_coro(raw_fn, ud)
+	coro_check(err)
+	ud.co = co
 
 	ud.queued = true
 	queue.enqueue(&scheduler.ready, ud.id)

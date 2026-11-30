@@ -25,8 +25,8 @@ create_chan :: proc(
 	err: mem.Allocator_Error,
 ) {
 	inner := new(Inner_Chan(T), scheduler.allocator) or_return
-	init_waiters(&inner.waiters)
-	queue.init(&inner.items, cap)
+	init_waiters(&inner.waiters, scheduler.allocator)
+	queue.init(&inner.items, cap, scheduler.allocator)
 
 	ref := add_ref(inner)
 	return Chan(T){id = ref.id}, .None

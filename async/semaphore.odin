@@ -21,7 +21,7 @@ create_semaphore :: proc(n: int) -> Semaphore {
 	inner := load_inline(&res.ud, Inner_Semaphore)
 	inner.n = n
 	inner.cap = n
-	init_waiters(&inner.waiters)
+	init_waiters(&inner.waiters, scheduler.allocator)
 
 	return Semaphore(add_resource(res))
 }

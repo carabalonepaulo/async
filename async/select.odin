@@ -70,7 +70,7 @@ all :: proc(cases: []Case, timeout: time.Duration = -1) -> int {
 	sched := get_scheduler()
 	total := builtin.len(cases)
 
-	active_cases := make([]Case, total)
+	active_cases := make([]Case, total, scheduler.allocator)
 	defer delete(active_cases)
 	copy(active_cases, cases)
 

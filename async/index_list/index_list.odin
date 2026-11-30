@@ -32,8 +32,8 @@ Index_List :: struct($T: typeid) {
 
 Id :: distinct u64
 
-init :: proc(self: ^Index_List($T)) {
-	self.items = make([dynamic]Item(T))
+init :: proc(self: ^Index_List($T), allocator := context.allocator) {
+	self.items = make([dynamic]Item(T), allocator)
 	self.used = List{-1, -1}
 	self.free = List{-1, -1}
 	self.count = 0

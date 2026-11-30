@@ -15,7 +15,7 @@ create_wait_group :: proc() -> Wait_Group {
 		id = auto_cast Internal_Resource.Wait_Group,
 	}
 	inner := load_inline(&res.ud, Inner_Wait_Group)
-	init_waiters(&inner.waiters)
+	init_waiters(&inner.waiters, scheduler.allocator)
 
 	id := add_resource(res)
 	return Wait_Group(id)
