@@ -1,6 +1,7 @@
 #+build linux amd64
 package coro
 
+import "core:mem"
 import "core:sys/linux"
 
 PAGE_SIZE :: uintptr(4096)
@@ -66,14 +67,22 @@ stack_destroy :: proc(stack: Stack) {
 
 // Linux has no TEB stack-limit to track. The whole mapping is demand-zero;
 // MADV_DONTNEED returns the used physical pages and leaves the guard armed.
+// The top page contains the Coro header, so it is excluded from madvise and
+// only its stack area is zeroed.
 stack_reset :: proc(co: ^Coro) -> Error {
 	stack := co.stack
 	low := stack.initial_limit
-	high := uintptr(co)
-	if high > low {
-		if errno := linux.madvise(rawptr(low), uint(high - low), .DONTNEED); errno != .NONE {
+	top_page := stack.top - PAGE_SIZE
+
+	if top_page > low {
+		if errno := linux.madvise(rawptr(low), uint(top_page - low), .DONTNEED); errno != .NONE {
 			return .Out_Of_Memory
 		}
+	}
+
+	high := uintptr(co)
+	if high > top_page {
+		mem.zero(rawptr(top_page), int(high - top_page))
 	}
 	return .None
 }

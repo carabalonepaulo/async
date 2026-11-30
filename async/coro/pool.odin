@@ -61,7 +61,8 @@ pool_acquire :: proc(pool: ^Pool, entry: proc(co: ^Coro), user_data: rawptr = ni
 		pool.free = co.next_free
 		pool.idle -= 1
 
-		header_init(co, co.stack, entry, user_data)
+		stack := co.stack
+		header_init(co, stack, entry, user_data)
 		co.pool = pool
 		pool.active += 1
 		return co, .None
@@ -117,7 +118,8 @@ pool_release :: proc(pool: ^Pool, co: ^Coro) -> Error {
 		return err
 	}
 
-	header_init(co, co.stack, nil, nil)
+	stack := co.stack
+	header_init(co, stack, nil, nil)
 	co.state = .Dead
 	co.flags += {.Pooled}
 	co.pool = pool
