@@ -4,7 +4,7 @@ package coro
 // Windows x64 context and switch.
 //
 // Context-switch design inspired by minicoro (Eduardo Bart) and Coco
-// (Mike Pall), both MIT licensed. See LICENSE in this directory.
+// (Mike Pall).
 //
 // The saved `rsp` points at the return address pushed by `call naked_switch`.
 // Restoring `to.rsp` and executing `ret` resumes the other side right after

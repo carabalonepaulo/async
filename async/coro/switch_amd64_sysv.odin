@@ -4,7 +4,7 @@ package coro
 // System V x86-64 context and switch (Linux).
 //
 // Context-switch design inspired by minicoro (Eduardo Bart) and Coco
-// (Mike Pall), both MIT licensed. See LICENSE in this directory.
+// (Mike Pall).
 //
 // Only rsp and the callee-saved GPRs need to be saved; all xmm registers are
 // caller-saved on SysV. The same `ret` trick as the Windows backend is used.
